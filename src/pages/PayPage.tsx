@@ -5,6 +5,7 @@ import {
   MAX_FILE_SIZE_BYTES,
   validateImageUpload,
 } from '../utils/fileUploadUtils';
+import { buildUpiAppLaunchUri } from '../utils/upiUtils';
 
 interface ResolvedPaymentData {
   payee_name: string;
@@ -144,11 +145,12 @@ export const PayPage: React.FC = () => {
 
   const handlePayClick = () => {
     if (!paymentData) return;
-    const cleanPa = paymentData.upi_id.trim();
-    const cleanPn = paymentData.payee_name.trim().slice(0, 60);
-    const cleanAm = paymentData.amount.trim();
-    const cleanTn = paymentData.note.trim().slice(0, 80);
-    const uri = `upi://pay?pa=${encodeURIComponent(cleanPa)}&pn=${encodeURIComponent(cleanPn)}&am=${encodeURIComponent(cleanAm)}&tn=${encodeURIComponent(cleanTn)}&cu=INR`;
+    const uri = buildUpiAppLaunchUri({
+      upiId: paymentData.upi_id,
+      payeeName: paymentData.payee_name,
+      amount: paymentData.amount,
+      note: paymentData.note,
+    });
     window.location.href = uri;
   };
 

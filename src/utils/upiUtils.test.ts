@@ -593,7 +593,7 @@ describe('UPI Utils - Validators, Encoders & Business Logic', () => {
   });
 
   describe('UPI App Launch URI Builder (buildUpiAppLaunchUri)', () => {
-    it('builds canonical upi:// URL containing no unencoded spaces or quotes', () => {
+    it('builds canonical upi:// URL with only pa, pn, am (2 decimals), cu=INR, and plain tn, without tr=', () => {
       const uri = buildUpiAppLaunchUri({
         upiId: 'academy@okhdfcbank',
         payeeName: 'MIX with Me "Classes"',
@@ -606,12 +606,40 @@ describe('UPI Utils - Validators, Encoders & Business Logic', () => {
       expect(uri).not.toContain(' ');
       expect(uri).not.toContain('"');
       expect(uri).not.toContain("'");
+      expect(uri).not.toContain('tr=');
       expect(uri).toContain('pa=academy%40okhdfcbank');
       expect(uri).toContain('pn=MIX%20with%20Me%20%22Classes%22');
       expect(uri).toContain('am=1500.00');
       expect(uri).toContain('cu=INR');
       expect(uri).toContain('tn=Music%20fees%20Nov%202026');
-      expect(uri).toContain('tr=REF1234567890ABC');
+      expect(uri).toBe(
+        'upi://pay?pa=academy%40okhdfcbank&pn=MIX%20with%20Me%20%22Classes%22&am=1500.00&cu=INR&tn=Music%20fees%20Nov%202026'
+      );
+    });
+
+    it('formats am with two decimals, encodes spaces in pn and tn, omits tr=, and sanitizes tn to plain <= 50 chars', () => {
+      const uri = buildUpiAppLaunchUri({
+        upiId: 'dummy@okhdfcbank',
+        payeeName: 'MIX with Me Classes',
+        amount: '1',
+        note: '  Fee #1: Nov-2026! Extra text beyond fifty characters limit test  ',
+      });
+
+      expect(uri).not.toContain('tr=');
+      expect(uri).toContain('am=1.00');
+      expect(uri).toContain('pn=MIX%20with%20Me%20Classes');
+
+      const query = uri.split('?')[1];
+      const searchParams = new URLSearchParams(query);
+      expect(Array.from(searchParams.keys())).toEqual(['pa', 'pn', 'am', 'cu', 'tn']);
+      expect(searchParams.get('cu')).toBe('INR');
+      expect(searchParams.get('am')).toMatch(/^\d+\.\d{2}$/);
+
+      const decodedTn = searchParams.get('tn') || '';
+      expect(decodedTn).toMatch(/^[a-zA-Z0-9 ]+$/);
+      expect(decodedTn.length).toBeLessThanOrEqual(50);
+      expect(decodedTn).toBe(decodedTn.trim());
+      expect(uri).toContain(`tn=${encodeURIComponent(decodedTn)}`);
     });
 
     it('strictly prevents redirect to non-UPI schemes', () => {
