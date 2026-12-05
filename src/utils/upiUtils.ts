@@ -360,23 +360,37 @@ export function validatePayPageParams(
 
 /**
  * Builds the upi://pay launch URI from validated parameters using encodeURIComponent.
+ * Contains only pa, pn, am (two decimals), cu=INR, and plain tn (letters, numbers, spaces, <= 50 chars).
+ * Intentionally omits tr to avoid bank merchant limits on UPI links.
  * Guaranteed to start with upi://pay?, containing no unencoded spaces or quotes,
  * and producing no non-UPI redirect.
  */
 export function buildUpiAppLaunchUri(params: {
   upiId: string;
   payeeName: string;
-  amount: string;
+  amount: string | number;
   note: string;
-  tr: string;
+  tr?: string;
 }): string {
   const cleanPa = encodeURIComponent(params.upiId.trim());
   const cleanPn = encodeURIComponent(params.payeeName.trim().slice(0, 60));
-  const cleanAm = encodeURIComponent(params.amount.trim());
-  const cleanTn = encodeURIComponent(params.note.trim().slice(0, 80));
-  const cleanTr = encodeURIComponent(params.tr.trim());
 
-  return `upi://pay?pa=${cleanPa}&pn=${cleanPn}&am=${cleanAm}&cu=INR&tn=${cleanTn}&tr=${cleanTr}`;
+  const rawAmount = typeof params.amount === 'number' ? String(params.amount) : params.amount.trim();
+  const parsedAmount = Number(rawAmount);
+  const formattedAmount =
+    rawAmount !== '' && Number.isFinite(parsedAmount)
+      ? parsedAmount.toFixed(2)
+      : rawAmount;
+  const cleanAm = encodeURIComponent(formattedAmount);
+
+  const plainNote = params.note
+    .replace(/[^a-zA-Z0-9 ]/g, ' ')
+    .trim()
+    .slice(0, 50)
+    .trim();
+  const cleanTn = encodeURIComponent(plainNote);
+
+  return `upi://pay?pa=${cleanPa}&pn=${cleanPn}&am=${cleanAm}&cu=INR&tn=${cleanTn}`;
 }
 
 /**
