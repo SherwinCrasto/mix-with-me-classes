@@ -149,7 +149,6 @@ export const PayPage: React.FC = () => {
       upiId: paymentData.upi_id,
       payeeName: paymentData.payee_name,
       amount: paymentData.amount,
-      note: paymentData.note,
     });
     window.location.href = uri;
   };
@@ -354,6 +353,9 @@ export const PayPage: React.FC = () => {
 
               <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 pt-1">
                 If nothing opens, copy the UPI ID and pay from your UPI app.
+              </p>
+              <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
+                If Google Pay or PhonePe shows a bank limit or security error, tap Copy UPI ID above and pay directly inside your UPI app.
               </p>
             </div>
 

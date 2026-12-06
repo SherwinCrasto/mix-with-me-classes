@@ -593,7 +593,7 @@ describe('UPI Utils - Validators, Encoders & Business Logic', () => {
   });
 
   describe('UPI App Launch URI Builder (buildUpiAppLaunchUri)', () => {
-    it('builds canonical upi:// URL with only pa, pn, am (2 decimals), cu=INR, and plain tn, without tr=', () => {
+    it('builds minimal compatible upi:// URL with only pa, sanitized plain pn, am (2 decimals), and cu=INR (no tr= or tn=)', () => {
       const uri = buildUpiAppLaunchUri({
         upiId: 'academy@okhdfcbank',
         payeeName: 'MIX with Me "Classes"',
@@ -607,39 +607,51 @@ describe('UPI Utils - Validators, Encoders & Business Logic', () => {
       expect(uri).not.toContain('"');
       expect(uri).not.toContain("'");
       expect(uri).not.toContain('tr=');
+      expect(uri).not.toContain('tn=');
       expect(uri).toContain('pa=academy%40okhdfcbank');
-      expect(uri).toContain('pn=MIX%20with%20Me%20%22Classes%22');
+      expect(uri).toContain('pn=MIX%20with%20Me%20Classes');
       expect(uri).toContain('am=1500.00');
       expect(uri).toContain('cu=INR');
-      expect(uri).toContain('tn=Music%20fees%20Nov%202026');
       expect(uri).toBe(
-        'upi://pay?pa=academy%40okhdfcbank&pn=MIX%20with%20Me%20%22Classes%22&am=1500.00&cu=INR&tn=Music%20fees%20Nov%202026'
+        'upi://pay?pa=academy%40okhdfcbank&pn=MIX%20with%20Me%20Classes&am=1500.00&cu=INR'
       );
     });
 
-    it('formats am with two decimals, encodes spaces in pn and tn, omits tr=, and sanitizes tn to plain <= 50 chars', () => {
+    it('formats am with two decimals, encodes spaces in pn, strips extra symbols from pn, and emits no extra parameters', () => {
       const uri = buildUpiAppLaunchUri({
-        upiId: 'dummy@okhdfcbank',
-        payeeName: 'MIX with Me Classes',
-        amount: '1',
-        note: '  Fee #1: Nov-2026! Extra text beyond fifty characters limit test  ',
+        upiId: '  dummy@okhdfcbank  ',
+        payeeName: '  MIX & Me - Music Academy! Extra Long Name Truncated Beyond Fifty Chars ',
+        amount: 1,
+        note: 'Music fees Nov 2026',
       });
 
       expect(uri).not.toContain('tr=');
+      expect(uri).not.toContain('tn=');
       expect(uri).toContain('am=1.00');
-      expect(uri).toContain('pn=MIX%20with%20Me%20Classes');
+      expect(uri).toContain('pa=dummy%40okhdfcbank');
 
       const query = uri.split('?')[1];
       const searchParams = new URLSearchParams(query);
-      expect(Array.from(searchParams.keys())).toEqual(['pa', 'pn', 'am', 'cu', 'tn']);
+      expect(Array.from(searchParams.keys())).toEqual(['pa', 'pn', 'am', 'cu']);
+      expect(searchParams.get('pa')).toBe('dummy@okhdfcbank');
       expect(searchParams.get('cu')).toBe('INR');
-      expect(searchParams.get('am')).toMatch(/^\d+\.\d{2}$/);
+      expect(searchParams.get('am')).toBe('1.00');
 
-      const decodedTn = searchParams.get('tn') || '';
-      expect(decodedTn).toMatch(/^[a-zA-Z0-9 ]+$/);
-      expect(decodedTn.length).toBeLessThanOrEqual(50);
-      expect(decodedTn).toBe(decodedTn.trim());
-      expect(uri).toContain(`tn=${encodeURIComponent(decodedTn)}`);
+      const decodedPn = searchParams.get('pn') || '';
+      expect(decodedPn).toMatch(/^[a-zA-Z0-9 ]+$/);
+      expect(decodedPn.length).toBeLessThanOrEqual(50);
+      expect(decodedPn).toBe(decodedPn.trim());
+      expect(uri).toContain(`pn=${encodeURIComponent(decodedPn)}`);
+    });
+
+    it('falls back payee name safely when punctuation leaves empty string', () => {
+      const uri = buildUpiAppLaunchUri({
+        upiId: 'dummy@okhdfcbank',
+        payeeName: '---!!!',
+        amount: '250.5',
+      });
+
+      expect(uri).toBe('upi://pay?pa=dummy%40okhdfcbank&pn=Academy&am=250.50&cu=INR');
     });
 
     it('strictly prevents redirect to non-UPI schemes', () => {

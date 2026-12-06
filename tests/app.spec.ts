@@ -1527,8 +1527,11 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
 
     expect(upiNavigationTarget.startsWith('upi://pay?')).toBe(true);
     expect(upiNavigationTarget).toContain('pa=academy%40okhdfcbank');
+    expect(upiNavigationTarget).toContain('pn=MIX%20with%20Me%20Classes');
     expect(upiNavigationTarget).toContain('am=2500.00');
     expect(upiNavigationTarget).toContain('cu=INR');
+    expect(upiNavigationTarget).not.toContain('tr=');
+    expect(upiNavigationTarget).not.toContain('tn=');
 
     // 4. Test dark theme support on /pay
     await payPage.emulateMedia({ colorScheme: 'dark' });
