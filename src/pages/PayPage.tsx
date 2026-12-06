@@ -143,15 +143,12 @@ export const PayPage: React.FC = () => {
     };
   }, []);
 
-  const handlePayClick = () => {
-    if (!paymentData) return;
-    const uri = buildUpiAppLaunchUri({
+  const upiLaunchUri = useMemo(() => {
+    if (!paymentData) return '';
+    return buildUpiAppLaunchUri({
       upiId: paymentData.upi_id,
-      payeeName: paymentData.payee_name,
-      amount: paymentData.amount,
     });
-    window.location.href = uri;
-  };
+  }, [paymentData]);
 
   const handleCopyUpi = async () => {
     if (!paymentData?.upi_id) return;
@@ -325,13 +322,12 @@ export const PayPage: React.FC = () => {
 
             {/* Action Buttons */}
             <div className="space-y-3 pt-2">
-              <button
-                type="button"
-                onClick={handlePayClick}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-semibold text-base shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+              <a
+                href={upiLaunchUri}
+                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-semibold text-base shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 no-underline"
               >
                 Pay {formattedAmount} with UPI
-              </button>
+              </a>
 
               <button
                 type="button"
@@ -355,7 +351,7 @@ export const PayPage: React.FC = () => {
                 If nothing opens, copy the UPI ID and pay from your UPI app.
               </p>
               <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-                If Google Pay or PhonePe shows a bank limit or security error, tap Copy UPI ID above and pay directly inside your UPI app.
+                Enter {formattedAmount} inside your UPI app when paying.
               </p>
             </div>
 

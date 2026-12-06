@@ -359,39 +359,27 @@ export function validatePayPageParams(
 }
 
 /**
- * Builds the upi://pay launch URI from validated parameters using encodeURIComponent.
- * Sends only minimal NPCI-compatible parameters: pa, sanitized plain pn, am (two decimals), and cu=INR.
- * Intentionally omits tr and optional tn to minimize P2P browser-intent risk/parser failures.
+ * Builds the minimal upi://pay launch URI containing only `pa` and `cu=INR`.
+ * Preserves the literal `@` separator in `pa` while safely encoding surrounding characters.
+ * Intentionally omits `pn`, `am`, `tn`, `tr`, `mc`, and `mode` for Google Pay and PhonePe compatibility.
  * Guaranteed to start with upi://pay?, containing no unencoded spaces or quotes,
  * and producing no non-UPI redirect.
  */
 export function buildUpiAppLaunchUri(params: {
   upiId: string;
-  payeeName: string;
-  amount: string | number;
+  payeeName?: string;
+  amount?: string | number;
   note?: string;
   tr?: string;
 }): string {
-  const cleanPa = encodeURIComponent(params.upiId.trim());
+  const trimmedPa = params.upiId.trim();
+  const atIndex = trimmedPa.indexOf('@');
+  const cleanPa =
+    atIndex !== -1
+      ? `${encodeURIComponent(trimmedPa.slice(0, atIndex))}@${encodeURIComponent(trimmedPa.slice(atIndex + 1))}`
+      : encodeURIComponent(trimmedPa);
 
-  const plainPayeeName =
-    params.payeeName
-      .replace(/[^a-zA-Z0-9 ]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 50)
-      .trim() || 'Academy';
-  const cleanPn = encodeURIComponent(plainPayeeName);
-
-  const rawAmount = typeof params.amount === 'number' ? String(params.amount) : params.amount.trim();
-  const parsedAmount = Number(rawAmount);
-  const formattedAmount =
-    rawAmount !== '' && Number.isFinite(parsedAmount)
-      ? parsedAmount.toFixed(2)
-      : rawAmount;
-  const cleanAm = encodeURIComponent(formattedAmount);
-
-  return `upi://pay?pa=${cleanPa}&pn=${cleanPn}&am=${cleanAm}&cu=INR`;
+  return `upi://pay?pa=${cleanPa}&cu=INR`;
 }
 
 /**

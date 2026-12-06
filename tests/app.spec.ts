@@ -1503,14 +1503,18 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     await expect(payPage.locator('text=Check that this UPI ID is the one you know for MIX with Me Classes before you pay.')).toBeVisible();
     await expect(payPage.locator('text=academy@okhdfcbank')).toBeVisible();
 
-    const payBtn = payPage.getByRole('button', { name: 'Pay ₹2,500.00 with UPI' });
+    const payBtn = payPage.getByRole('link', { name: 'Pay ₹2,500.00 with UPI' });
     await expect(payBtn).toBeVisible();
+    await expect(payBtn).toHaveAttribute(
+      'href',
+      'upi://pay?pa=academy@okhdfcbank&cu=INR'
+    );
 
     const copyUpiBtn = payPage.getByRole('button', { name: 'Copy UPI ID' });
     await expect(copyUpiBtn).toBeVisible();
     await expect(payPage.locator('text=If nothing opens, copy the UPI ID and pay from your UPI app.')).toBeVisible();
 
-    // 3. Click the button and confirm the navigation target starts with upi://pay?
+    // 3. Click the link and confirm the navigation target starts with upi://pay?
     let upiNavigationTarget = '';
     payPage.on('request', (req) => {
       if (req.url().startsWith('upi://pay?')) {
@@ -1525,35 +1529,39 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     }
     await payPage.waitForTimeout(500);
 
-    expect(upiNavigationTarget.startsWith('upi://pay?')).toBe(true);
-    expect(upiNavigationTarget).toContain('pa=academy%40okhdfcbank');
-    expect(upiNavigationTarget).toContain('pn=MIX%20with%20Me%20Classes');
-    expect(upiNavigationTarget).toContain('am=2500.00');
-    expect(upiNavigationTarget).toContain('cu=INR');
-    expect(upiNavigationTarget).not.toContain('tr=');
+    expect(upiNavigationTarget).toBe('upi://pay?pa=academy@okhdfcbank&cu=INR');
+    expect(upiNavigationTarget).not.toContain('%40');
+    expect(upiNavigationTarget).not.toContain('pn=');
+    expect(upiNavigationTarget).not.toContain('am=');
     expect(upiNavigationTarget).not.toContain('tn=');
+    expect(upiNavigationTarget).not.toContain('tr=');
+    expect(upiNavigationTarget).not.toContain('mc=');
+    expect(upiNavigationTarget).not.toContain('mode=');
 
     // 4. Test dark theme support on /pay
     await payPage.emulateMedia({ colorScheme: 'dark' });
     await payPage.goto(payPath);
     await expect(payPage.locator('h1', { hasText: 'MIX with Me Classes' })).toBeVisible();
     await expect(payPage.getByText('₹2,500.00', { exact: true })).toBeVisible();
-    await expect(payPage.getByRole('button', { name: 'Pay ₹2,500.00 with UPI' })).toBeVisible();
+    await expect(payPage.getByRole('link', { name: 'Pay ₹2,500.00 with UPI' })).toBeVisible();
 
-    // 5. Missing t parameter: /pay shows generic invalid message and NO button
+    // 5. Missing t parameter: /pay shows generic invalid message and NO pay link/button
     await payPage.goto('/pay');
     await expect(payPage.locator('text=This payment link is not valid. Ask the academy for a new link.')).toBeVisible();
+    await expect(payPage.getByRole('link', { name: /Pay/i })).toHaveCount(0);
     await expect(payPage.getByRole('button', { name: /Pay/i })).toHaveCount(0);
 
-    // 6. Invalid t parameter: /pay?t=invalid_token shows generic invalid message and NO button
+    // 6. Invalid t parameter: /pay?t=invalid_token shows generic invalid message and NO pay link/button
     await payPage.goto('/pay?t=invalid_token_12345');
     await expect(payPage.locator('text=This payment link is not valid. Ask the academy for a new link.')).toBeVisible();
+    await expect(payPage.getByRole('link', { name: /Pay/i })).toHaveCount(0);
     await expect(payPage.getByRole('button', { name: /Pay/i })).toHaveCount(0);
 
-    // 7. Old pa/am/tn/tr links without t show "out of date" message and NO button
+    // 7. Old pa/am/tn/tr links without t show "out of date" message and NO pay link/button
     const oldParamsPath = `/pay?pa=academy@okhdfcbank&pn=Academy&am=1500.00&tn=Music%20fees%20Nov%202026&tr=ABCD1234EFGH5678`;
     await payPage.goto(oldParamsPath);
     await expect(payPage.locator('text=This payment link is out of date. Ask the academy for a new link.')).toBeVisible();
+    await expect(payPage.getByRole('link', { name: /Pay/i })).toHaveCount(0);
     await expect(payPage.getByRole('button', { name: /Pay/i })).toHaveCount(0);
 
     // 8. Confirm /pay made ZERO requests to supabase tables directly (/rest/v1/)
