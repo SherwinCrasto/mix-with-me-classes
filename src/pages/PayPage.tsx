@@ -7,6 +7,9 @@ import {
 } from '../utils/fileUploadUtils';
 import { buildUpiAppLaunchUri } from '../utils/upiUtils';
 
+// Temporarily disabled while direct web-launched UPI intents are blocked by Google Pay/PhonePe.
+const DIRECT_UPI_INTENT_ENABLED = false;
+
 interface ResolvedPaymentData {
   payee_name: string;
   upi_id: string;
@@ -348,12 +351,28 @@ export const PayPage: React.FC = () => {
 
             {/* Action Buttons */}
             <div className="space-y-3 pt-2">
-              <a
-                href={upiLaunchUri}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-semibold text-base shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 no-underline"
-              >
-                Pay Now with UPI
-              </a>
+              {DIRECT_UPI_INTENT_ENABLED ? (
+                <a
+                  href={upiLaunchUri}
+                  className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-semibold text-base shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 no-underline"
+                >
+                  Pay Now with UPI
+                </a>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-indigo-600/50 text-white font-semibold text-base shadow-sm flex items-center justify-center gap-2 opacity-60 cursor-not-allowed"
+                  >
+                    Pay Now with UPI
+                  </button>
+                  <p className="text-xs text-center text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-lg px-3 py-2">
+                    Direct UPI payment is temporarily unavailable. Please scan the QR code or copy the UPI ID to complete your payment.
+                  </p>
+                </>
+              )}
 
               <button
                 type="button"

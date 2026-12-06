@@ -1503,19 +1503,24 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     await expect(payPage.locator('text=Check that this UPI ID is the one you know for MIX with Me Classes before you pay.')).toBeVisible();
     await expect(payPage.locator('text=academy@okhdfcbank')).toBeVisible();
 
-    const payBtn = payPage.getByRole('link', { name: 'Pay Now with UPI' });
+    const payBtn = payPage.getByRole('button', { name: 'Pay Now with UPI' });
     await expect(payBtn).toBeVisible();
-    await expect(payBtn).toHaveAttribute(
-      'href',
-      'upi://pay?pa=academy@okhdfcbank&cu=INR'
-    );
+    await expect(payBtn).toBeDisabled();
+    await expect(payBtn).toHaveAttribute('aria-disabled', 'true');
+    await expect(payPage.getByRole('link', { name: 'Pay Now with UPI' })).toHaveCount(0);
+    await expect(
+      payPage.locator(
+        'text=Direct UPI payment is temporarily unavailable. Please scan the QR code or copy the UPI ID to complete your payment.'
+      )
+    ).toBeVisible();
 
     const copyUpiBtn = payPage.getByRole('button', { name: 'Copy UPI ID' });
     await expect(copyUpiBtn).toBeVisible();
+    await expect(copyUpiBtn).toBeEnabled();
     await expect(payPage.locator('text=If nothing opens, copy the UPI ID and pay from your UPI app.')).toBeVisible();
     await expect(payPage.locator('text=Please enter ₹2,500.00 manually in your UPI app when paying.')).toBeVisible();
 
-    // 3. Click the link and confirm the navigation target starts with upi://pay?
+    // 3. Confirm no upi:// intent navigation occurs when attempting to interact with disabled button
     let upiNavigationTarget = '';
     payPage.on('request', (req) => {
       if (req.url().startsWith('upi://pay?')) {
@@ -1523,28 +1528,20 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
       }
     });
 
-    try {
-      await payBtn.click({ timeout: 5000 });
-    } catch {
-      // Handle external scheme cancellation in browser
-    }
-    await payPage.waitForTimeout(500);
+    await payBtn.click({ force: true });
+    await payPage.waitForTimeout(300);
+    expect(upiNavigationTarget).toBe('');
 
-    expect(upiNavigationTarget).toBe('upi://pay?pa=academy@okhdfcbank&cu=INR');
-    expect(upiNavigationTarget).not.toContain('%40');
-    expect(upiNavigationTarget).not.toContain('pn=');
-    expect(upiNavigationTarget).not.toContain('am=');
-    expect(upiNavigationTarget).not.toContain('tn=');
-    expect(upiNavigationTarget).not.toContain('tr=');
-    expect(upiNavigationTarget).not.toContain('mc=');
-    expect(upiNavigationTarget).not.toContain('mode=');
+    // Verify Copy UPI ID still functions
+    await copyUpiBtn.click();
+    await expect(payPage.getByRole('button', { name: 'UPI ID Copied!' })).toBeVisible();
 
     // 4. Test dark theme support on /pay
     await payPage.emulateMedia({ colorScheme: 'dark' });
     await payPage.goto(payPath);
     await expect(payPage.locator('h1', { hasText: 'MIX with Me Classes' })).toBeVisible();
     await expect(payPage.getByText('₹2,500.00', { exact: true })).toBeVisible();
-    await expect(payPage.getByRole('link', { name: 'Pay Now with UPI' })).toBeVisible();
+    await expect(payPage.getByRole('button', { name: 'Pay Now with UPI' })).toBeDisabled();
 
     // 5. Missing t parameter: /pay shows generic invalid message and NO pay link/button
     await payPage.goto('/pay');
@@ -3023,10 +3020,14 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     await expect(payPage.locator('text=Scan & Pay using any UPI App')).toHaveCount(0);
     await expect(payPage.locator('text=beta@okaxis')).toBeVisible();
     await expect(payPage.getByRole('button', { name: 'Copy UPI ID' })).toBeVisible();
-    await expect(payPage.getByRole('link', { name: 'Pay Now with UPI' })).toHaveAttribute(
-      'href',
-      'upi://pay?pa=beta@okaxis&cu=INR'
-    );
+    const disabledPayBtn = payPage.getByRole('button', { name: 'Pay Now with UPI' });
+    await expect(disabledPayBtn).toBeVisible();
+    await expect(disabledPayBtn).toBeDisabled();
+    await expect(
+      payPage.locator(
+        'text=Direct UPI payment is temporarily unavailable. Please scan the QR code or copy the UPI ID to complete your payment.'
+      )
+    ).toBeVisible();
 
     // 3. Academy C (has its own QR): resolves Academy C's QR URL, not Academy A's
     await payPage.goto(`/pay?t=${tokenC}`);
