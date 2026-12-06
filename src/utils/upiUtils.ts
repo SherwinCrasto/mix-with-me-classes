@@ -111,6 +111,36 @@ export async function generateUpiQrDataUrl(upiUri: string): Promise<string> {
 }
 
 /**
+ * Renders a QR code onto an offscreen canvas via qrcode and converts it
+ * directly to a PNG Blob using canvas.toBlob (no data URL fetch / CSP issues).
+ */
+export async function generateUpiQrBlob(upiUri: string): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  await QRCode.toCanvas(canvas, upiUri, {
+    errorCorrectionLevel: 'M',
+    margin: 2,
+    width: 320,
+    color: {
+      dark: '#0f172a',
+      light: '#ffffff',
+    },
+  });
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob && blob.size > 0) {
+          resolve(blob);
+        } else {
+          reject(new Error('Failed to create PNG Blob from QR canvas.'));
+        }
+      },
+      'image/png'
+    );
+  });
+}
+
+/**
  * Converts a base64 data URL (e.g. data:image/png;base64,iVBORw0KGgo...)
  * directly to a Blob without using window.fetch, avoiding CSP connect-src violations.
  */

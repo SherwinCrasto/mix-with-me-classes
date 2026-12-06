@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   validateUpiId,
   validateUpiTxnId,
   formatPayeeName,
   buildUpiPayUri,
   generateUpiQrDataUrl,
+  generateUpiQrBlob,
   dataUrlToBlob,
   cleanIndianPhoneNumber,
   buildPaymentRequestWhatsAppUrl,
@@ -16,6 +17,7 @@ import {
   getAllowedUpiIds,
   isUpiIdAllowed,
 } from './upiUtils';
+import QRCode from 'qrcode';
 import { calculateFeeBalance, getFeeStatus } from './feeUtils';
 
 describe('UPI Utils - Validators, Encoders & Business Logic', () => {
@@ -662,6 +664,38 @@ describe('UPI Utils - Validators, Encoders & Business Logic', () => {
         expect(built.startsWith('http:')).toBe(false);
         expect(built.startsWith('https:')).toBe(false);
       }
+    });
+  });
+
+  describe('generateUpiQrBlob - Canvas toBlob QR generator without fetch on data URLs', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('renders QR onto canvas and converts via canvas.toBlob without calling fetch', async () => {
+      const expectedBlob = new Blob(['fake-png-bytes'], { type: 'image/png' });
+      const mockCanvas = {
+        toBlob: vi.fn((cb: (b: Blob | null) => void) => cb(expectedBlob)),
+      } as unknown as HTMLCanvasElement;
+
+      vi.stubGlobal('document', {
+        createElement: vi.fn((tag: string) => {
+          expect(tag).toBe('canvas');
+          return mockCanvas;
+        }),
+      });
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      const toCanvasSpy = vi.spyOn(QRCode, 'toCanvas').mockResolvedValue(undefined as never);
+
+      const blob = await generateUpiQrBlob('upi://pay?pa=academy@okhdfcbank&pn=Test&cu=INR');
+
+      expect(toCanvasSpy).toHaveBeenCalledTimes(1);
+      expect(mockCanvas.toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(blob).toBe(expectedBlob);
+      expect(blob.type).toBe('image/png');
     });
   });
 });

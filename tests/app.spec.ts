@@ -3040,4 +3040,217 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     expect(cspViolations).toEqual([]);
     await payPage.close();
   });
+
+  // ----------------------------------------------------------------------------
+  // 30. SETTINGS UPI QR: UNIQUE FILES, SIGNED URL PREVIEW, RELOAD PERSISTENCE & FAILURE ROLLBACK
+  // ----------------------------------------------------------------------------
+  test('30. Settings UPI QR: generating, regenerating, and uploading save unique files, persist across reload, and keep previous QR on failure', async ({ page }) => {
+    await setupMockSessionAndRoutes(page, 'light');
+
+    const cspViolations: string[] = [];
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (text.includes('Content Security Policy') || text.includes('connect-src')) {
+        cspViolations.push(text);
+      }
+    });
+
+    const uploadedPaths: string[] = [];
+    const upsertFlags: Array<string | undefined> = [];
+    const signedRequestedPaths: Array<{ path: string; expiresIn: number }> = [];
+    let deleteCount = 0;
+    let forceSettingsPatchFailure = false;
+    let signCounter = 0;
+
+    let currentSettings: Record<string, unknown> = {
+      ...MOCK_ACADEMY,
+      upi_id: 'academy@okhdfcbank',
+      upi_payee_name: 'MIX with Me Classes',
+      upi_qr_path: null,
+    };
+
+    await page.route('**/storage/v1/object/**', async (route) => {
+      const req = route.request();
+      const method = req.method();
+      const url = req.url();
+
+      if (method === 'POST' && url.includes('/sign/academy-assets/')) {
+        signCounter += 1;
+        const objectPath = decodeURIComponent(
+          url.split('/sign/academy-assets/')[1]?.split('?')[0] || ''
+        );
+        const postBody = req.postDataJSON() || {};
+        signedRequestedPaths.push({ path: objectPath, expiresIn: postBody.expiresIn });
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            signedURL: `/object/sign/academy-assets/${objectPath}?token=sig_${signCounter}`,
+            signedUrl: `/object/sign/academy-assets/${objectPath}?token=sig_${signCounter}`,
+          }),
+        });
+        return;
+      }
+
+      if ((method === 'POST' || method === 'PUT') && url.includes('/academy-assets/')) {
+        const objectPath = decodeURIComponent(
+          url.split('/object/academy-assets/')[1]?.split('?')[0] || ''
+        );
+        uploadedPaths.push(objectPath);
+        upsertFlags.push(req.headers()['x-upsert']);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ Key: `academy-assets/${objectPath}` }),
+        });
+        return;
+      }
+
+      if (method === 'DELETE') {
+        deleteCount += 1;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Deleted' }),
+        });
+        return;
+      }
+
+      // Serve PNG image bytes for preview <img> requests
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          'base64'
+        ),
+      });
+    });
+
+    await page.route('**/rest/v1/academy_settings**', async (route) => {
+      const method = route.request().method();
+      if (method === 'PATCH' || method === 'PUT') {
+        if (forceSettingsPatchFailure) {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: 'Simulated DB update failure' }),
+          });
+          return;
+        }
+        const patchData = route.request().postDataJSON() || {};
+        currentSettings = { ...currentSettings, ...patchData };
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(currentSettings),
+        });
+        return;
+      }
+
+      const accept = route.request().headers()['accept'] || '';
+      const isSingle = accept.includes('vnd.pgrst.object+json');
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(isSingle ? currentSettings : [currentSettings]),
+      });
+    });
+
+    await page.goto('/settings');
+    await expect(page.locator('h1', { hasText: 'Settings' })).toBeVisible();
+
+    // 1. Generate QR from UPI ID (first QR)
+    await page.getByRole('button', { name: 'Generate QR from UPI ID' }).click();
+    await expect(page.locator('text=UPI QR code generated and saved successfully.').first()).toBeVisible();
+
+    expect(uploadedPaths.length).toBe(1);
+    const firstPath = uploadedPaths[0];
+    expect(firstPath).toMatch(/^11111111-1111-1111-1111-111111111111\/upi\/qr-\d+-[a-z0-9]+\.png$/);
+    expect(upsertFlags[0]).not.toBe('true');
+    expect(signedRequestedPaths[0]).toEqual({ path: firstPath, expiresIn: 60 });
+
+    const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    const qrImg = page.locator('img[alt="UPI QR Code"]');
+    await expect(qrImg).toBeVisible();
+    await expect(qrImg).toHaveAttribute('src', new RegExp(`${escapeRegex(firstPath)}\\?token=sig_\\d+`));
+    const firstSrc = await qrImg.getAttribute('src');
+    expect(firstSrc).toBeTruthy();
+
+    // 2. Regenerate from UPI ID (creates 2nd unique file, never overwrites/deletes 1st)
+    await page.getByRole('button', { name: 'Regenerate from UPI ID' }).click();
+    await expect(page.getByRole('button', { name: 'Yes, Replace QR' })).toBeVisible();
+    await page.getByRole('button', { name: 'Yes, Replace QR' }).click();
+    await expect(page.getByRole('button', { name: 'Yes, Replace QR' })).toHaveCount(0);
+    await expect(page.locator('text=UPI QR code generated and saved successfully.').first()).toBeVisible();
+
+    expect(uploadedPaths.length).toBe(2);
+    const secondPath = uploadedPaths[1];
+    expect(secondPath).not.toBe(firstPath);
+    expect(secondPath).toMatch(/^11111111-1111-1111-1111-111111111111\/upi\/qr-\d+-[a-z0-9]+\.png$/);
+    expect(upsertFlags[1]).not.toBe('true');
+    expect(deleteCount).toBe(0);
+
+    await expect(qrImg).toHaveAttribute('src', new RegExp(`${escapeRegex(secondPath)}\\?token=sig_\\d+`));
+    const secondSrc = await qrImg.getAttribute('src');
+    expect(secondSrc).not.toBe(firstSrc);
+
+    // Reload verifies 2nd unique QR stays active with a fresh signed URL
+    await page.reload();
+    await expect(qrImg).toBeVisible();
+    await expect(qrImg).toHaveAttribute('src', new RegExp(`${escapeRegex(secondPath)}\\?token=sig_\\d+`));
+    const reloadedSecondSrc = await qrImg.getAttribute('src');
+    expect(reloadedSecondSrc).not.toBe(secondSrc);
+
+    // 3. Upload a new PNG QR image (creates 3rd unique file & survives reload)
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({
+      name: 'custom-bank-qr.png',
+      mimeType: 'image/png',
+      buffer: pngBuffer,
+    });
+    await expect(page.getByRole('button', { name: 'Yes, Replace QR' })).toBeVisible();
+    await page.getByRole('button', { name: 'Yes, Replace QR' }).click();
+    await expect(page.getByRole('button', { name: 'Yes, Replace QR' })).toHaveCount(0);
+    await expect(page.locator('text=UPI QR code saved successfully.').first()).toBeVisible();
+
+    expect(uploadedPaths.length).toBe(3);
+    const thirdPath = uploadedPaths[2];
+    expect(thirdPath).not.toBe(secondPath);
+    expect(thirdPath).toMatch(/^11111111-1111-1111-1111-111111111111\/upi\/qr-\d+-[a-z0-9]+\.png$/);
+    expect(deleteCount).toBe(0);
+
+    await expect(qrImg).toHaveAttribute('src', new RegExp(`${escapeRegex(thirdPath)}\\?token=sig_\\d+`));
+    const thirdSrc = await qrImg.getAttribute('src');
+    expect(thirdSrc).not.toBe(reloadedSecondSrc);
+
+    await page.reload();
+    await expect(qrImg).toBeVisible();
+    await expect(qrImg).toHaveAttribute('src', new RegExp(`${escapeRegex(thirdPath)}\\?token=sig_\\d+`));
+    const reloadedThirdSrc = await qrImg.getAttribute('src');
+    expect(reloadedThirdSrc).not.toBe(thirdSrc);
+
+    // 4. DB save failure keeps previous QR (3rd) active and shows exact error
+    forceSettingsPatchFailure = true;
+    await page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]').setInputFiles({
+      name: 'failing-qr.png',
+      mimeType: 'image/png',
+      buffer: pngBuffer,
+    });
+    await page.getByRole('button', { name: 'Yes, Replace QR' }).click();
+    await expect(page.getByRole('button', { name: 'Yes, Replace QR' })).toHaveCount(0);
+
+    await expect(
+      page.locator('text=Could not save the QR code. Your previous QR is still active.').first()
+    ).toBeVisible();
+    expect(currentSettings.upi_qr_path).toBe(thirdPath);
+    await expect(qrImg).toHaveAttribute('src', reloadedThirdSrc!);
+    expect(deleteCount).toBe(0);
+
+    expect(cspViolations).toEqual([]);
+  });
 });

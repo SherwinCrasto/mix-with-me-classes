@@ -19,12 +19,15 @@ import { CurrencyInput } from '../components/CurrencyInput';
 import { FileUpload } from '../components/FileUpload';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useToast } from '../components/Toast';
-import { supabase } from '../lib/supabase';
 import {
   getAcademySettings,
   updateAcademySettings,
   uploadAcademyLogo,
-  uploadUpiQrCode,
+  saveNewUpiQrCode,
+  getUpiQrSignedUrl,
+  validateUpiQrFile,
+  ALLOWED_UPI_QR_MIME_TYPES,
+  MAX_UPI_QR_BYTES,
   deleteUpiQrCode,
 } from '../services/academyService';
 import { formatIndianCurrency } from '../utils/feeUtils';
@@ -33,8 +36,7 @@ import {
   validateUpiId,
   formatPayeeName,
   buildUpiPayUri,
-  generateUpiQrDataUrl,
-  dataUrlToBlob,
+  generateUpiQrBlob,
 } from '../utils/upiUtils';
 import type { AcademySettings } from '../types';
 
@@ -65,7 +67,7 @@ export const SettingsPage: React.FC = () => {
   const [isConfirmQrReplaceOpen, setIsConfirmQrReplaceOpen] = useState(false);
   const [pendingQrPayload, setPendingQrPayload] = useState<{
     fileOrBlob: File | Blob;
-    preview: string;
+    source: 'upload' | 'generate';
   } | null>(null);
 
   const qrFileInputRef = useRef<HTMLInputElement>(null);
@@ -103,10 +105,8 @@ export const SettingsPage: React.FC = () => {
         setUpiPayeeName(data.upi_payee_name || '');
         setUpiQrPath(data.upi_qr_path || null);
         if (data.upi_qr_path) {
-          const { data: urlData } = supabase.storage
-            .from('academy-assets')
-            .getPublicUrl(data.upi_qr_path);
-          setQrPreviewUrl(urlData.publicUrl);
+          const { signedUrl } = await getUpiQrSignedUrl(data.upi_qr_path, 60);
+          setQrPreviewUrl(signedUrl);
         } else {
           setQrPreviewUrl(null);
         }
@@ -134,7 +134,10 @@ export const SettingsPage: React.FC = () => {
 
   // Compress image client-side to ensure <= 2MB
   const compressImage = async (file: File): Promise<Blob> => {
-    if (file.size <= 2 * 1024 * 1024 && file.type === 'image/png') {
+    if (
+      file.size <= MAX_UPI_QR_BYTES &&
+      ALLOWED_UPI_QR_MIME_TYPES.includes(file.type as (typeof ALLOWED_UPI_QR_MIME_TYPES)[number])
+    ) {
       return file;
     }
     return new Promise((resolve) => {
@@ -178,23 +181,41 @@ export const SettingsPage: React.FC = () => {
     });
   };
 
+  const QR_SAVE_FAILURE_MSG = 'Could not save the QR code. Your previous QR is still active.';
+
   const handleQrUploadSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!ALLOWED_UPI_QR_MIME_TYPES.includes(file.type as (typeof ALLOWED_UPI_QR_MIME_TYPES)[number])) {
+      const msg = 'Invalid file format. Please upload a PNG, JPG, or WebP image.';
+      setErrorMsg(msg);
+      toast(msg, 'error');
+      if (qrFileInputRef.current) qrFileInputRef.current.value = '';
+      return;
+    }
 
     try {
       const compressedBlob = await compressImage(file);
-      const preview = URL.createObjectURL(compressedBlob);
+      const validation = validateUpiQrFile(compressedBlob);
+      if (!validation.valid) {
+        const msg = validation.error || 'Invalid QR image file.';
+        setErrorMsg(msg);
+        toast(msg, 'error');
+        return;
+      }
 
       if (upiQrPath) {
-        setPendingQrPayload({ fileOrBlob: compressedBlob, preview });
+        setPendingQrPayload({ fileOrBlob: compressedBlob, source: 'upload' });
         setIsConfirmQrReplaceOpen(true);
       } else {
-        await executeUploadQr(compressedBlob, preview);
+        await executeUploadQr(compressedBlob, 'upload');
       }
     } catch {
-      setErrorMsg('Failed to process QR code image.');
+      setErrorMsg(QR_SAVE_FAILURE_MSG);
+      toast(QR_SAVE_FAILURE_MSG, 'error');
     } finally {
       if (qrFileInputRef.current) qrFileInputRef.current.value = '';
     }
@@ -202,6 +223,7 @@ export const SettingsPage: React.FC = () => {
 
   const handleGenerateQr = async () => {
     setErrorMsg(null);
+    setSuccessMsg(null);
     if (!upiId.trim()) {
       setErrorMsg('Please enter a valid UPI ID before generating a QR code.');
       return;
@@ -216,14 +238,13 @@ export const SettingsPage: React.FC = () => {
     try {
       const payee = formatPayeeName(upiPayeeName, academyName);
       const uri = buildUpiPayUri(upiId, payee);
-      const dataUrl = await generateUpiQrDataUrl(uri);
-      const blob = dataUrlToBlob(dataUrl, 'image/png');
+      const blob = await generateUpiQrBlob(uri);
 
       if (upiQrPath) {
-        setPendingQrPayload({ fileOrBlob: blob, preview: dataUrl });
+        setPendingQrPayload({ fileOrBlob: blob, source: 'generate' });
         setIsConfirmQrReplaceOpen(true);
       } else {
-        await executeUploadQr(blob, dataUrl);
+        await executeUploadQr(blob, 'generate');
       }
     } catch (err: unknown) {
       if (import.meta.env.DEV) {
@@ -237,33 +258,41 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  const executeUploadQr = async (fileOrBlob: File | Blob, preview: string) => {
+  const executeUploadQr = async (fileOrBlob: File | Blob, source: 'upload' | 'generate') => {
     setIsUploadingQr(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
-      const { path, url, error } = await uploadUpiQrCode(fileOrBlob);
-      if (error || !path) {
-        const failureNotice = 'Could not generate the QR code. Try uploading an image instead.';
-        setErrorMsg(error || failureNotice);
-        toast(failureNotice, 'error');
-      } else {
-        // Save upi_qr_path in academy_settings
-        const { error: updateError } = await updateAcademySettings({ upi_qr_path: path });
-        if (updateError && import.meta.env.DEV) {
-          console.error('Failed to save upi_qr_path to academy_settings:', updateError);
-        }
-        setUpiQrPath(path);
-        setQrPreviewUrl(url || preview);
-        setSuccessMsg('UPI QR code generated and saved successfully.');
-        toast('UPI QR code generated and saved successfully.', 'success');
+      const result = await saveNewUpiQrCode(fileOrBlob, settings?.id);
+      if (result.validationError) {
+        const validationMsg = result.error || 'Invalid QR code image.';
+        setErrorMsg(validationMsg);
+        toast(validationMsg, 'error');
+        return;
       }
+      if (result.error || !result.path || !result.signedUrl) {
+        setErrorMsg(QR_SAVE_FAILURE_MSG);
+        toast(QR_SAVE_FAILURE_MSG, 'error');
+        return;
+      }
+
+      if (result.settings) {
+        setSettings(result.settings);
+      }
+      setUpiQrPath(result.path);
+      setQrPreviewUrl(result.signedUrl);
+      const okMsg =
+        source === 'generate'
+          ? 'UPI QR code generated and saved successfully.'
+          : 'UPI QR code saved successfully.';
+      setSuccessMsg(okMsg);
+      toast(okMsg, 'success');
     } catch (err: unknown) {
       if (import.meta.env.DEV) {
         console.error('QR upload error:', err);
       }
-      const failureNotice = 'Could not generate the QR code. Try uploading an image instead.';
-      setErrorMsg(failureNotice);
-      toast(failureNotice, 'error');
+      setErrorMsg(QR_SAVE_FAILURE_MSG);
+      toast(QR_SAVE_FAILURE_MSG, 'error');
     } finally {
       setIsUploadingQr(false);
       setIsConfirmQrReplaceOpen(false);
@@ -273,14 +302,14 @@ export const SettingsPage: React.FC = () => {
 
   const handleConfirmQrReplace = async () => {
     if (!pendingQrPayload) return;
-    await executeUploadQr(pendingQrPayload.fileOrBlob, pendingQrPayload.preview);
+    await executeUploadQr(pendingQrPayload.fileOrBlob, pendingQrPayload.source);
   };
 
   const handleConfirmQrRemove = async () => {
     setIsUploadingQr(true);
     setErrorMsg(null);
     try {
-      const { success, error } = await deleteUpiQrCode();
+      const { success, error } = await deleteUpiQrCode(upiQrPath);
       if (!success && error) {
         setErrorMsg(error);
       } else {

@@ -135,9 +135,94 @@ export async function updateAcademySettings(
   }
 }
 
+export const MAX_UPI_QR_BYTES = 2 * 1024 * 1024;
+export const ALLOWED_UPI_QR_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+
+export function getUpiQrExtension(mimeType: string): 'png' | 'jpg' | 'webp' {
+  if (mimeType === 'image/jpeg') return 'jpg';
+  if (mimeType === 'image/webp') return 'webp';
+  return 'png';
+}
+
+function generateRandomQrSuffix(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+}
+
+export function buildUpiQrStoragePath(
+  userId: string,
+  mimeType = 'image/png',
+  timestamp = Date.now(),
+  randomSuffix = generateRandomQrSuffix()
+): string {
+  const ext = getUpiQrExtension(mimeType);
+  return `${userId}/upi/qr-${timestamp}-${randomSuffix}.${ext}`;
+}
+
+export function validateUpiQrFile(
+  fileOrBlob: File | Blob
+): { valid: boolean; mimeType: string; error: string | null } {
+  const mimeType = fileOrBlob.type || (fileOrBlob instanceof File ? '' : 'image/png');
+  if (!ALLOWED_UPI_QR_MIME_TYPES.includes(mimeType as (typeof ALLOWED_UPI_QR_MIME_TYPES)[number])) {
+    return {
+      valid: false,
+      mimeType,
+      error: 'Invalid file format. Please upload a PNG, JPG, or WebP image.',
+    };
+  }
+  if (fileOrBlob.size <= 0) {
+    return {
+      valid: false,
+      mimeType,
+      error: 'QR image file is empty. Please select or generate a valid image.',
+    };
+  }
+  if (fileOrBlob.size > MAX_UPI_QR_BYTES) {
+    return {
+      valid: false,
+      mimeType,
+      error: 'File size exceeds 2 MB limit. Please select or generate a smaller image.',
+    };
+  }
+  return { valid: true, mimeType, error: null };
+}
+
 /**
- * Uploads a UPI QR code image (or generated QR Blob) to {auth.uid()}/upi/qr.png
- * in the academy-assets bucket. Only the owner can read or write it.
+ * Generates a fresh short-lived signed URL (default 60s) for a QR object in
+ * the academy-assets bucket. Works for both public and private buckets and
+ * prevents stale CDN/browser caching across QR replacements.
+ */
+export async function getUpiQrSignedUrl(
+  filePath: string,
+  expiresInSeconds = 60
+): Promise<{ signedUrl: string | null; error: string | null }> {
+  try {
+    const { data, error } = await supabase.storage
+      .from('academy-assets')
+      .createSignedUrl(filePath, expiresInSeconds);
+
+    if (error || !data?.signedUrl) {
+      return {
+        signedUrl: null,
+        error: error?.message || 'Failed to generate signed URL for UPI QR code.',
+      };
+    }
+
+    return { signedUrl: data.signedUrl, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to generate signed URL for UPI QR code.';
+    return { signedUrl: null, error: msg };
+  }
+}
+
+/**
+ * Uploads a UPI QR code image (or generated QR Blob) to a unique path under
+ * {auth.uid()}/upi/qr-<timestamp>-<random>.<ext> in academy-assets.
+ * Never overwrites existing QR files (upsert: false).
  */
 export async function uploadUpiQrCode(
   fileOrBlob: File | Blob
@@ -148,30 +233,26 @@ export async function uploadUpiQrCode(
       return { path: null, url: null, error: 'Unauthorized: You must be logged in to upload a UPI QR code.' };
     }
 
-    const maxSizeBytes = 2 * 1024 * 1024;
-    if (fileOrBlob.size > maxSizeBytes) {
-      return { path: null, url: null, error: 'File size exceeds 2 MB limit. Please select or generate a smaller image.' };
+    const validation = validateUpiQrFile(fileOrBlob);
+    if (!validation.valid) {
+      return { path: null, url: null, error: validation.error };
     }
 
-    const filePath = `${user.id}/upi/qr.png`;
+    const filePath = buildUpiQrStoragePath(user.id, validation.mimeType);
 
     const { error: uploadError } = await supabase.storage
       .from('academy-assets')
       .upload(filePath, fileOrBlob, {
-        contentType: 'image/png',
+        contentType: validation.mimeType,
         cacheControl: '3600',
-        upsert: true,
+        upsert: false,
       });
 
     if (uploadError) {
       return { path: null, url: null, error: uploadError.message };
     }
 
-    const { data: urlData } = supabase.storage
-      .from('academy-assets')
-      .getPublicUrl(filePath);
-
-    return { path: filePath, url: urlData.publicUrl, error: null };
+    return { path: filePath, url: null, error: null };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to upload UPI QR code';
     return { path: null, url: null, error: msg };
@@ -179,16 +260,90 @@ export async function uploadUpiQrCode(
 }
 
 /**
- * Removes the stored UPI QR code from {auth.uid()}/upi/qr.png in academy-assets.
+ * Atomically uploads a new unique QR file, persists academy_settings.upi_qr_path,
+ * and returns a fresh 60-second signed preview URL only after both succeed.
+ * Does not overwrite or delete any prior QR files in storage.
  */
-export async function deleteUpiQrCode(): Promise<{ success: boolean; error: string | null }> {
+export async function saveNewUpiQrCode(
+  fileOrBlob: File | Blob,
+  settingsId?: string
+): Promise<{
+  path: string | null;
+  signedUrl: string | null;
+  settings: AcademySettings | null;
+  error: string | null;
+  validationError?: boolean;
+}> {
+  const validation = validateUpiQrFile(fileOrBlob);
+  if (!validation.valid) {
+    return {
+      path: null,
+      signedUrl: null,
+      settings: null,
+      error: validation.error,
+      validationError: true,
+    };
+  }
+
+  const { path, error: uploadError } = await uploadUpiQrCode(fileOrBlob);
+  if (uploadError || !path) {
+    return {
+      path: null,
+      signedUrl: null,
+      settings: null,
+      error: uploadError || 'Failed to upload UPI QR code.',
+    };
+  }
+
+  const { settings: updatedSettings, error: updateError } = settingsId
+    ? await updateAcademySettings(settingsId, { upi_qr_path: path })
+    : await updateAcademySettings({ upi_qr_path: path });
+
+  if (updateError || !updatedSettings) {
+    return {
+      path: null,
+      signedUrl: null,
+      settings: null,
+      error: updateError || 'Failed to save UPI QR path to academy settings.',
+    };
+  }
+
+  const { signedUrl, error: signError } = await getUpiQrSignedUrl(path, 60);
+  if (signError || !signedUrl) {
+    return {
+      path,
+      signedUrl: null,
+      settings: updatedSettings,
+      error: signError || 'Failed to create signed preview URL.',
+    };
+  }
+
+  return {
+    path,
+    signedUrl,
+    settings: updatedSettings,
+    error: null,
+  };
+}
+
+/**
+ * Removes an explicitly removed UPI QR object owned by the current user
+ * under {auth.uid()}/upi/ in academy-assets.
+ */
+export async function deleteUpiQrCode(
+  targetPath?: string | null
+): Promise<{ success: boolean; error: string | null }> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       return { success: false, error: 'Unauthorized: You must be logged in.' };
     }
 
-    const filePath = `${user.id}/upi/qr.png`;
+    const ownerPrefix = `${user.id}/upi/`;
+    const filePath = targetPath && targetPath.startsWith(ownerPrefix)
+      ? targetPath
+      : `${ownerPrefix}qr.png`;
+
     const { error } = await supabase.storage.from('academy-assets').remove([filePath]);
     if (error) {
       return { success: false, error: error.message };
