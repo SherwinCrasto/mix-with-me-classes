@@ -209,4 +209,26 @@ describe('Multi-Tenant Data Isolation & Security Rules', () => {
       expect(() => resolveDashboardOwner(null, 'service_role', null)).toThrow('Not authenticated');
     });
   });
+
+  describe('Payment Link Academy QR Ownership Check (resolve-payment-link)', () => {
+    function isOwnedAcademyQrPath(linkOwnerId: string | null | undefined, qrPath: string | null | undefined): boolean {
+      const owner = (linkOwnerId || '').trim();
+      const path = (qrPath || '').trim();
+      if (!owner || !path) return false;
+      return path.startsWith(`${owner}/`);
+    }
+
+    it('allows QR resolution only when upi_qr_path belongs to the link owner_id folder', () => {
+      expect(isOwnedAcademyQrPath(USER_A, `${USER_A}/upi/qr.png`)).toBe(true);
+      expect(isOwnedAcademyQrPath(USER_B, `${USER_B}/upi/qr.png`)).toBe(true);
+    });
+
+    it('blocks cross-academy QR access and empty/null QR paths', () => {
+      expect(isOwnedAcademyQrPath(USER_A, `${USER_B}/upi/qr.png`)).toBe(false);
+      expect(isOwnedAcademyQrPath(USER_B, `${USER_A}/upi/qr.png`)).toBe(false);
+      expect(isOwnedAcademyQrPath(USER_A, null)).toBe(false);
+      expect(isOwnedAcademyQrPath(USER_A, '')).toBe(false);
+      expect(isOwnedAcademyQrPath(null, `${USER_A}/upi/qr.png`)).toBe(false);
+    });
+  });
 });

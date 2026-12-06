@@ -12,6 +12,7 @@ interface ResolvedPaymentData {
   upi_id: string;
   amount: string;
   note: string;
+  qr_code_url?: string | null;
 }
 
 export const PayPage: React.FC = () => {
@@ -21,6 +22,7 @@ export const PayPage: React.FC = () => {
   const [isOutOfDate, setIsOutOfDate] = useState(false);
   const [paymentData, setPaymentData] = useState<ResolvedPaymentData | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [qrLoadError, setQrLoadError] = useState(false);
 
   // Screenshot upload states
   const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
@@ -120,6 +122,7 @@ export const PayPage: React.FC = () => {
         const data = await res.json();
         if (isMounted) {
           if (data && data.payee_name && data.upi_id && data.amount && data.note) {
+            setQrLoadError(false);
             setPaymentData(data);
           } else {
             setErrorMsg('This payment link is not valid. Ask the academy for a new link.');
@@ -309,6 +312,29 @@ export const PayPage: React.FC = () => {
                 Confirm the amount in your UPI app before paying.
               </p>
             </div>
+
+            {/* Academy UPI QR Code Section (Displayed only when configured in Academy Settings) */}
+            {paymentData.qr_code_url && !qrLoadError && (
+              <div
+                data-testid="academy-qr-section"
+                className="bg-slate-50 dark:bg-[#1a2540] border border-slate-200 dark:border-[#26324a] rounded-xl p-4 sm:p-5 text-center space-y-3"
+              >
+                <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                  Scan &amp; Pay using any UPI App
+                </h2>
+                <div className="inline-flex items-center justify-center bg-white p-3 rounded-xl border border-slate-200 shadow-2xs mx-auto max-w-full">
+                  <img
+                    src={paymentData.qr_code_url}
+                    alt={`${paymentData.payee_name} UPI QR Code`}
+                    onError={() => setQrLoadError(true)}
+                    className="w-44 h-44 sm:w-52 sm:h-52 max-w-full object-contain"
+                  />
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Scan the QR code, enter the payment amount, and complete your payment.
+                </p>
+              </div>
+            )}
 
             {/* Prominent UPI ID Verification Section */}
             <div className="space-y-2 text-center">

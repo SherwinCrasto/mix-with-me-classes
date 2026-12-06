@@ -2908,4 +2908,134 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
       }
     }
   });
+
+  // ----------------------------------------------------------------------------
+  // 29. DYNAMIC ACADEMY UPI QR CODE ON /pay
+  // ----------------------------------------------------------------------------
+  test('29. Dynamic UPI QR on /pay: displays academy QR when configured, hides when absent, isolates per academy', async ({ page }) => {
+    const payPage = await page.context().newPage();
+
+    // Minimal valid 1x1 PNG binary
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const tinyPngBuffer = Buffer.from(tinyPngBase64, 'base64');
+
+    const tokenA = 'token_academy_a_1234567890abcdefghijklmnop';
+    const tokenB = 'token_academy_b_1234567890abcdefghijklmnop';
+    const tokenC = 'token_academy_c_1234567890abcdefghijklmnop';
+
+    await payPage.route('**/storage/v1/object/sign/academy-assets/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: tinyPngBuffer,
+      });
+    });
+
+    await payPage.route('**/functions/v1/resolve-payment-link', async (route) => {
+      const postData = route.request().postDataJSON() || {};
+      const origin = new URL(payPage.url() || 'http://localhost:5173').origin;
+
+      if (postData.token === tokenA) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            payee_name: 'Academy Alpha Music',
+            upi_id: 'alpha@okhdfcbank',
+            amount: '1500.00',
+            note: 'Music fees Dec 2026',
+            qr_code_url: `${origin}/storage/v1/object/sign/academy-assets/owner-alpha/upi/qr.png?token=sig_alpha`,
+          }),
+        });
+      } else if (postData.token === tokenB) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            payee_name: 'Academy Beta Guitar',
+            upi_id: 'beta@okaxis',
+            amount: '2000.00',
+            note: 'Music fees Dec 2026',
+            qr_code_url: null,
+          }),
+        });
+      } else if (postData.token === tokenC) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            payee_name: 'Academy Gamma Piano',
+            upi_id: 'gamma@oksbi',
+            amount: '2200.00',
+            note: 'Music fees Dec 2026',
+            qr_code_url: `${origin}/storage/v1/object/sign/academy-assets/owner-gamma/upi/qr.png?token=sig_gamma`,
+          }),
+        });
+      } else {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'This payment link is invalid or has expired.' }),
+        });
+      }
+    });
+
+    const cspViolations: string[] = [];
+    payPage.on('console', (msg) => {
+      if (msg.text().includes('Content Security Policy')) {
+        cspViolations.push(msg.text());
+      }
+    });
+
+    // 1. Academy A (has saved QR): QR section, heading, image, amount, instruction, Copy UPI ID, screenshot upload
+    await payPage.goto(`/pay?t=${tokenA}`);
+    await expect(payPage.locator('h1', { hasText: 'Academy Alpha Music' })).toBeVisible();
+    await expect(payPage.getByText('₹1,500.00', { exact: true })).toBeVisible();
+
+    const qrSection = payPage.getByTestId('academy-qr-section');
+    await expect(qrSection).toBeVisible();
+    await expect(qrSection.getByRole('heading', { name: 'Scan & Pay using any UPI App' })).toBeVisible();
+    await expect(
+      qrSection.locator('text=Scan the QR code, enter the payment amount, and complete your payment.')
+    ).toBeVisible();
+
+    const qrImg = qrSection.locator('img[alt="Academy Alpha Music UPI QR Code"]');
+    await expect(qrImg).toBeVisible();
+    await expect(qrImg).toHaveAttribute('src', /owner-alpha\/upi\/qr\.png\?token=sig_alpha/);
+    const imgLoaded = await qrImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
+    expect(imgLoaded).toBe(true);
+
+    const noHorizontalOverflow = await payPage.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    );
+    expect(noHorizontalOverflow).toBe(true);
+
+    await expect(payPage.getByRole('button', { name: 'Copy UPI ID' })).toBeVisible();
+    await expect(payPage.getByTestId('payment-screenshot-input')).toBeVisible();
+
+    // 2. Academy B (no QR configured): hides QR section gracefully, keeps UPI ID & Pay button
+    await payPage.goto(`/pay?t=${tokenB}`);
+    await expect(payPage.locator('h1', { hasText: 'Academy Beta Guitar' })).toBeVisible();
+    await expect(payPage.getByText('₹2,000.00', { exact: true })).toBeVisible();
+    await expect(payPage.getByTestId('academy-qr-section')).toHaveCount(0);
+    await expect(payPage.locator('text=Scan & Pay using any UPI App')).toHaveCount(0);
+    await expect(payPage.locator('text=beta@okaxis')).toBeVisible();
+    await expect(payPage.getByRole('button', { name: 'Copy UPI ID' })).toBeVisible();
+    await expect(payPage.getByRole('link', { name: 'Pay ₹2,000.00 with UPI' })).toHaveAttribute(
+      'href',
+      'upi://pay?pa=beta@okaxis&cu=INR'
+    );
+
+    // 3. Academy C (has its own QR): resolves Academy C's QR URL, not Academy A's
+    await payPage.goto(`/pay?t=${tokenC}`);
+    await expect(payPage.locator('h1', { hasText: 'Academy Gamma Piano' })).toBeVisible();
+    const qrImgC = payPage.locator('img[alt="Academy Gamma Piano UPI QR Code"]');
+    await expect(qrImgC).toBeVisible();
+    await expect(qrImgC).toHaveAttribute('src', /owner-gamma\/upi\/qr\.png\?token=sig_gamma/);
+    await expect(qrImgC).not.toHaveAttribute('src', /owner-alpha/);
+
+    expect(cspViolations).toEqual([]);
+    await payPage.close();
+  });
 });

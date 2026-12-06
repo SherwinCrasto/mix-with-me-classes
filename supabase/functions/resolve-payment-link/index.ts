@@ -92,7 +92,7 @@ serve(async (req: Request) => {
 
     const { data: link, error: dbError } = await supabaseAdmin
       .from('payment_links')
-      .select('payee_name, upi_id, amount_paise, note, status, expires_at')
+      .select('owner_id, payee_name, upi_id, amount_paise, note, status, expires_at')
       .eq('token_hash', tokenHash)
       .single();
 
@@ -119,7 +119,38 @@ serve(async (req: Request) => {
       });
     }
 
-    // Return only { payee_name, upi_id, amount: "1500.00", note }
+    // Look up the academy's saved UPI QR code using ONLY link.owner_id from the resolved link
+    let qrCodeUrl: string | null = null;
+    if (link.owner_id) {
+      const { data: settings } = await supabaseAdmin
+        .from('academy_settings')
+        .select('upi_qr_path')
+        .eq('owner_id', link.owner_id)
+        .maybeSingle();
+
+      const rawQrPath =
+        typeof settings?.upi_qr_path === 'string' ? settings.upi_qr_path.trim() : '';
+
+      // Enforce multi-tenant folder ownership: path must belong to link.owner_id
+      if (rawQrPath && rawQrPath.startsWith(`${link.owner_id}/`)) {
+        const { data: signedData, error: signedError } = await supabaseAdmin.storage
+          .from('academy-assets')
+          .createSignedUrl(rawQrPath, 300);
+
+        if (!signedError && signedData?.signedUrl) {
+          qrCodeUrl = signedData.signedUrl;
+        } else {
+          const { data: publicData } = supabaseAdmin.storage
+            .from('academy-assets')
+            .getPublicUrl(rawQrPath);
+          if (publicData?.publicUrl) {
+            qrCodeUrl = publicData.publicUrl;
+          }
+        }
+      }
+    }
+
+    // Return { payee_name, upi_id, amount: "1500.00", note, qr_code_url }
     const amountStr = (link.amount_paise / 100).toFixed(2);
 
     return new Response(
@@ -128,6 +159,7 @@ serve(async (req: Request) => {
         upi_id: link.upi_id,
         amount: amountStr,
         note: link.note,
+        qr_code_url: qrCodeUrl,
       }),
       {
         status: 200,
