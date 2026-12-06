@@ -352,7 +352,7 @@ export const PayPage: React.FC = () => {
                 href={upiLaunchUri}
                 className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-semibold text-base shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 no-underline"
               >
-                Pay {formattedAmount} with UPI
+                Pay Now with UPI
               </a>
 
               <button
@@ -377,7 +377,7 @@ export const PayPage: React.FC = () => {
                 If nothing opens, copy the UPI ID and pay from your UPI app.
               </p>
               <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-                Enter {formattedAmount} inside your UPI app when paying.
+                Please enter {formattedAmount} manually in your UPI app when paying.
               </p>
             </div>
 

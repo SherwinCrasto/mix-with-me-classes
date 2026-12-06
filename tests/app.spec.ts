@@ -1503,7 +1503,7 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     await expect(payPage.locator('text=Check that this UPI ID is the one you know for MIX with Me Classes before you pay.')).toBeVisible();
     await expect(payPage.locator('text=academy@okhdfcbank')).toBeVisible();
 
-    const payBtn = payPage.getByRole('link', { name: 'Pay ₹2,500.00 with UPI' });
+    const payBtn = payPage.getByRole('link', { name: 'Pay Now with UPI' });
     await expect(payBtn).toBeVisible();
     await expect(payBtn).toHaveAttribute(
       'href',
@@ -1513,6 +1513,7 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     const copyUpiBtn = payPage.getByRole('button', { name: 'Copy UPI ID' });
     await expect(copyUpiBtn).toBeVisible();
     await expect(payPage.locator('text=If nothing opens, copy the UPI ID and pay from your UPI app.')).toBeVisible();
+    await expect(payPage.locator('text=Please enter ₹2,500.00 manually in your UPI app when paying.')).toBeVisible();
 
     // 3. Click the link and confirm the navigation target starts with upi://pay?
     let upiNavigationTarget = '';
@@ -1543,7 +1544,7 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     await payPage.goto(payPath);
     await expect(payPage.locator('h1', { hasText: 'MIX with Me Classes' })).toBeVisible();
     await expect(payPage.getByText('₹2,500.00', { exact: true })).toBeVisible();
-    await expect(payPage.getByRole('link', { name: 'Pay ₹2,500.00 with UPI' })).toBeVisible();
+    await expect(payPage.getByRole('link', { name: 'Pay Now with UPI' })).toBeVisible();
 
     // 5. Missing t parameter: /pay shows generic invalid message and NO pay link/button
     await payPage.goto('/pay');
@@ -3022,7 +3023,7 @@ test.describe('MIX with Me Classes — Complete Verification Suite', () => {
     await expect(payPage.locator('text=Scan & Pay using any UPI App')).toHaveCount(0);
     await expect(payPage.locator('text=beta@okaxis')).toBeVisible();
     await expect(payPage.getByRole('button', { name: 'Copy UPI ID' })).toBeVisible();
-    await expect(payPage.getByRole('link', { name: 'Pay ₹2,000.00 with UPI' })).toHaveAttribute(
+    await expect(payPage.getByRole('link', { name: 'Pay Now with UPI' })).toHaveAttribute(
       'href',
       'upi://pay?pa=beta@okaxis&cu=INR'
     );
